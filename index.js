@@ -1,3 +1,25 @@
+/**
+ * @file index.js
+ * @description WireMCP - a Model Context Protocol (MCP) server exposing
+ * network-capture and packet-analysis capabilities to LLM clients via
+ * the Model Context Protocol. Wraps tshark and the URLhaus feed.
+ *
+ * Tools provided: capture_packets, get_summary_stats, get_conversations,
+ * check_threats, check_ip_threats, analyze_pcap, extract_credentials.
+ *
+ * @requires axios
+ * @requires child_process
+ * @requires util
+ * @requires which
+ * @requires fs/promises
+ * @requires @modelcontextprotocol/sdk/server/mcp.js
+ * @requires @modelcontextprotocol/sdk/server/stdio.js
+ * @requires zod
+ *
+ * @example
+ * // Start the server (communicates over stdio):
+ * node index.js
+ */
 // index.js - WireMCP Server
 const axios = require('axios');
 const { exec } = require('child_process');
@@ -13,7 +35,18 @@ const { z } = require('zod');
 const originalConsoleLog = console.log;
 console.log = (...args) => console.error(...args);
 
-// Dynamically locate tshark
+/**
+ * Locate the tshark executable on the current system.
+ *
+ * Resolution order:
+ * 1. Uses the which package to search PATH.
+ * 2. Falls back to a hard-coded list of well-known installation paths
+ *    (platform-aware: Windows vs. Unix/macOS).
+ *
+ * @async
+ * @returns Promise resolving to the absolute path of the tshark binary.
+ * @throws Error if tshark cannot be found at any known location.
+ */
 async function findTshark() {
   try {
     const tsharkPath = await which('tshark');
@@ -44,7 +77,23 @@ const server = new McpServer({
   version: '1.0.0',
 });
 
-// Tool 1: Capture live packet data
+/**
+ * MCP Tool: capture_packets
+ *
+ * Performs a live packet capture on the specified network interface for the
+ * given duration, then reads the resulting PCAP file back as a tshark JSON
+ * report suitable for LLM analysis.
+ *
+ * @param args.interface {string} Network interface (default: en0).
+ * @param args.duration {number} Capture duration in seconds (default: 5).
+ *
+ * @returns MCP content response with a JSON string of packet records.
+ *   Fields per record: frame.number, ip.src, ip.dst, tcp.srcport,
+ *   tcp.dstport, tcp.flags, frame.time, http.request.method,
+ *   http.response.code. Output truncated to 720000 chars when necessary.
+ *
+ * @sideeffects Creates then deletes temp_capture.pcap in the cwd.
+ */
 server.tool(
   'capture_packets',
   'Capture live traffic and provide raw packet data as JSON for LLM analysis',
@@ -96,7 +145,20 @@ server.tool(
   }
 );
 
-// Tool 2: Capture and provide summary statistics
+/**
+ * MCP Tool: get_summary_stats
+ *
+ * Performs a live packet capture and returns tshark protocol-hierarchy
+ * statistics (io,phs) for the captured traffic. Shows each protocol layer
+ * with byte and packet counts for easy LLM analysis.
+ *
+ * @param args.interface {string} Network interface (default: en0).
+ * @param args.duration {number} Capture duration in seconds (default: 5).
+ *
+ * @returns MCP content response with raw tshark io,phs statistics text.
+ *
+ * @sideeffects Creates then deletes temp_capture.pcap in the cwd.
+ */
 server.tool(
   'get_summary_stats',
   'Capture live traffic and provide protocol hierarchy statistics for LLM analysis',
@@ -137,7 +199,20 @@ server.tool(
   }
 );
 
-// Tool 3: Capture and provide conversation stats
+/**
+ * MCP Tool: get_conversations
+ *
+ * Performs a live packet capture and returns tshark TCP conversation
+ * statistics (conv,tcp). Each row identifies a unique src/dst address-port
+ * pair with frame and byte counts in each direction and duration.
+ *
+ * @param args.interface {string} Network interface (default: en0).
+ * @param args.duration {number} Capture duration in seconds (default: 5).
+ *
+ * @returns MCP content response with raw tshark conv,tcp statistics text.
+ *
+ * @sideeffects Creates then deletes temp_capture.pcap in the cwd.
+ */
 server.tool(
   'get_conversations',
   'Capture live traffic and provide TCP/UDP conversation statistics for LLM analysis',
@@ -178,7 +253,26 @@ server.tool(
   }
 );
 
-// Tool 4: Capture traffic and check threats against URLhaus
+/**
+ * MCP Tool: check_threats
+ *
+ * Performs a live packet capture, extracts unique IP addresses seen in the
+ * traffic, then cross-references them against the URLhaus plain-text IP
+ * blacklist at https://urlhaus.abuse.ch/downloads/text/.
+ *
+ * URLhaus notes:
+ * - The list is fetched fresh on every invocation (no local caching).
+ * - If URLhaus is unreachable the tool still returns captured IPs;
+ *   threat results will be empty with no error propagated.
+ *
+ * @param args.interface {string} Network interface (default: en0).
+ * @param args.duration {number} Capture duration in seconds (default: 5).
+ *
+ * @returns MCP content response with two sections:
+ *   Captured IPs (deduplicated) and URLhaus threat check result.
+ *
+ * @sideeffects Creates then deletes temp_capture.pcap in the cwd.
+ */
 server.tool(
   'check_threats',
   'Capture live traffic and check IPs against URLhaus blacklist',
@@ -246,7 +340,20 @@ server.tool(
   }
 );
 
-// Tool 5: Check a specific IP against URLhaus IOCs
+/**
+ * MCP Tool: check_ip_threats
+ *
+ * Looks up a single IPv4 address against the URLhaus plain-text IP blacklist
+ * at https://urlhaus.abuse.ch/downloads/text/ without any packet capture.
+ *
+ * URLhaus notes:
+ * - The list is fetched fresh on every invocation (no local caching).
+ * - If URLhaus is unreachable the tool returns no-threat result silently.
+ *
+ * @param args.ip {string} IPv4 address to check, e.g. "192.168.1.1".
+ *
+ * @returns MCP content response with IP checked and URLhaus lookup result.
+ */
 server.tool(
   'check_ip_threats',
   'Check a given IP address against URLhaus blacklist for IOCs',
@@ -297,7 +404,24 @@ server.tool(
   }
 );
 
-// Tool 6: Analyze an existing PCAP file for general context
+/**
+ * MCP Tool: analyze_pcap
+ *
+ * Reads an existing PCAP file from disk and produces a structured analysis
+ * report including unique IPs, HTTP URLs, protocol stack strings, and a
+ * full packet-level JSON dump for downstream LLM analysis.
+ *
+ * @param args.pcapPath {string} Filesystem path to the PCAP file,
+ *   e.g. "./demo.pcap" or "/tmp/capture.pcapng".
+ *
+ * @returns MCP content response with four sections:
+ *   1. Unique IPs (deduplicated ip.src / ip.dst values)
+ *   2. URLs (reconstructed from http.host + http.request.uri)
+ *   3. Protocols (unique frame.protocols stack strings)
+ *   4. Packet Data JSON capped at 720000 serialised characters.
+ *
+ * @throws Returns isError:true response if file missing or parse fails.
+ */
 server.tool(
   'analyze_pcap',
   'Analyze a PCAP file and provide general packet data as JSON for LLM analysis',
@@ -361,7 +485,27 @@ server.tool(
   }
 );
 
-// Tool 7: Extract credentials from a PCAP file
+/**
+ * MCP Tool: extract_credentials
+ *
+ * Parses an existing PCAP file and extracts credentials transmitted in
+ * cleartext or weakly-protected protocols, plus Kerberos hashes for
+ * offline cracking.
+ *
+ * Credential types extracted:
+ * - HTTP Basic Auth: base64-decoded Authorization header (http.authbasic).
+ * - FTP: USER/PASS commands correlated into single credential entries.
+ * - Telnet: login/password prompt heuristics on raw telnet.data field.
+ * - Kerberos: AS-REQ (type 10), TGS-REQ (type 30), AS-REP (type 11)
+ *   cipher formatted as hashcat-compatible strings (krb5pa or krb5asrep).
+ *
+ * @param args.pcapPath {string} Path to the PCAP file, e.g. "./capture.pcap".
+ *
+ * @returns MCP content response with three sections:
+ *   Plaintext credentials, encrypted/hashed credentials, and cracking notes.
+ *
+ * @throws Returns isError:true response if file missing or parse fails.
+ */
 server.tool(
     'extract_credentials',
     'Extract potential credentials (HTTP Basic Auth, FTP, Telnet) from a PCAP file for LLM analysis',
