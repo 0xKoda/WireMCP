@@ -56,7 +56,7 @@ server.tool(
     try {
       const tsharkPath = await findTshark();
       const { interface, duration } = args;
-      const tempPcap = 'temp_capture.pcap';
+      const tempPcap = `${process.env.CAPTURE_DIR || '/tmp'}/temp_capture.pcap`;
       console.error(`Capturing packets on ${interface} for ${duration}s`);
 
       await execAsync(
@@ -108,7 +108,7 @@ server.tool(
     try {
       const tsharkPath = await findTshark();
       const { interface, duration } = args;
-      const tempPcap = 'temp_capture.pcap';
+      const tempPcap = `${process.env.CAPTURE_DIR || '/tmp'}/temp_capture.pcap`;
       console.error(`Capturing summary stats on ${interface} for ${duration}s`);
 
       await execAsync(
@@ -149,7 +149,7 @@ server.tool(
     try {
       const tsharkPath = await findTshark();
       const { interface, duration } = args;
-      const tempPcap = 'temp_capture.pcap';
+      const tempPcap = `${process.env.CAPTURE_DIR || '/tmp'}/temp_capture.pcap`;
       console.error(`Capturing conversations on ${interface} for ${duration}s`);
 
       await execAsync(
@@ -190,7 +190,7 @@ server.tool(
     try {
       const tsharkPath = await findTshark();
       const { interface, duration } = args;
-      const tempPcap = 'temp_capture.pcap';
+      const tempPcap = `${process.env.CAPTURE_DIR || '/tmp'}/temp_capture.pcap`;
       console.error(`Capturing traffic on ${interface} for ${duration}s to check threats`);
 
       await execAsync(
