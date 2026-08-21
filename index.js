@@ -251,7 +251,7 @@ server.tool(
   'check_ip_threats',
   'Check a given IP address against URLhaus blacklist for IOCs',
   {
-    ip: z.string().regex(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/).describe('IP address to check (e.g., 192.168.1.1)'),
+    ip: z.string().regex(/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/).describe('IP address to check (e.g., 192.168.1.1)'),
   },
   async (args) => {
     try {
